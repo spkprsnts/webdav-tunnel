@@ -9,30 +9,73 @@ Self-hosted mode automatically applies aggressive defaults (fast local disk, no 
 | `-poll-min` / `-poll-max` | Adaptive polling backoff range while traffic flows. Lower values reduce latency; higher values reduce the API call rate. |
 | `-poll-idle` | Polling ceiling once the tunnel has been quiet for 10 s. See [Idle polling](#idle-polling). |
 | `-coalesce` | Window during which small writes are batched into one chunk. Lower = less latency, higher = fewer chunks. |
-| `-chunk-size` | Size of each uploaded file in bytes. Larger chunks mean fewer round-trips but higher memory use per stream. |
-| `-puts` | Number of chunks uploaded in parallel. Increase on high-bandwidth, low-latency connections, and on storage that throttles each upload, where throughput grows almost linearly with `-puts` and `-read-max`. |
+| `-chunk-size` | Size of each uploaded file in bytes. Larger chunks mean fewer requests per megabyte, but each takes longer to upload, and a short reply that lands in one waits for it. |
+| `-puts` | Number of chunks uploaded in parallel. |
 | `-read-min` / `-read-max` | Read-ahead window: how many chunks are prefetched concurrently. The tunnel adjusts the window automatically based on hit rate. |
 
-## Example: low-latency server
+## Examples
+
+Which settings help depends on what limits the storage. Time a few uploads of a 128 KB file to tell the cases apart:
 
 ```sh
-# server
-webdav-tunnel -mode server ... \
-  -poll-min 50ms -poll-max 100ms \
-  -chunk-size 1048575 -puts 16 -read-max 16
-
-# client — use matching settings
-webdav-tunnel -mode client ... \
-  -poll-min 50ms -poll-max 100ms \
-  -chunk-size 1048575 -puts 16 -read-max 16
+head -c 131072 /dev/urandom > test.bin
+curl -s -o /dev/null -w '%{time_total}\n' -u USER:PASS -T test.bin https://dav.example.com/test.bin
 ```
 
-The server prints a client URI with its current settings embedded, so you can bake them in once and distribute the URI:
+| Storage | 128 KB upload | Example |
+|---------|---------------|---------|
+| Fast | under 0.5 s | [defaults](#fast-storage) |
+| Slow requests | 1 s or more, and a bigger file takes little longer | [bigger chunks](#slow-requests) |
+| Throttled uploads | several seconds, growing with the file size | [more, smaller chunks](#throttled-uploads) |
+
+Use the same settings on both sides. The server prints a client URI with its settings embedded, so you can set them once and distribute the URI:
 
 ```sh
-webdav-tunnel -mode server ... -poll-min 50ms -poll-max 100ms -chunk-size 1048575
-# server: client -uri  webdav://...?chunk-size=1048575&poll-max=100ms&poll-min=50ms&...
+webdav-tunnel -mode server ... -chunk-size 524287
+# server: client -uri  webdav://...?chunk-size=524287&...
 ```
+
+The figures below are one download over 60 s, with an echo probe alongside it.
+
+### Fast storage
+
+Keep the defaults. In tests on such storage they gave ~5.8 MB/s and a 1.2 s echo. Neither of the usual tweaks helped:
+
+- `-chunk-size` of 512 KB or 1 MB: no faster, with a slower echo (up to 1.5 s).
+- `-poll-min 50ms -poll-max 100ms`: over a third slower. The extra polls compete with the transfer for the storage's request capacity.
+
+### Slow requests
+
+Each request costs a second or more whatever its size, so carry more per request:
+
+```sh
+webdav-tunnel -mode server ... -chunk-size 524287
+webdav-tunnel -mode client ... -chunk-size 524287
+```
+
+In tests this took a download from 0.68 to 1.89 MB/s and cut the echo from 10 s to 6 s. More `-puts` on top (24) didn't help.
+
+### Throttled uploads
+
+Each upload is capped at a low rate, so a chunk takes seconds and throughput grows with the number of uploads in flight. Run more of them, and use smaller chunks so that each lands sooner:
+
+```sh
+webdav-tunnel -mode server ... -puts 32 -read-max 32 -chunk-size 65535
+webdav-tunnel -mode client ... -puts 32 -read-max 32 -chunk-size 65535
+```
+
+In tests a download went from 0.22 MB/s with the defaults to 0.40 MB/s, and the echo from ~14 s to ~11 s. 32 was barely faster than 24; past that the storage's overall limit takes over. Don't raise `-chunk-size` here: at ~15 KB/s per upload a 1 MB chunk would outlast the 60 s `-timeout` and never land.
+
+### Your own server
+
+Without rate limits to respect, lower polling cuts latency:
+
+```sh
+webdav-tunnel -mode server ... -poll-min 50ms -poll-max 100ms
+webdav-tunnel -mode client ... -poll-min 50ms -poll-max 100ms
+```
+
+Selfhosted mode lowers polling by itself (`-poll-min 50ms -poll-max 200ms`).
 
 ## Idle polling
 
