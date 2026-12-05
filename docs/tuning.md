@@ -10,7 +10,7 @@ Self-hosted mode automatically applies aggressive defaults (fast local disk, no 
 | `-poll-idle` | Polling ceiling once the tunnel has been quiet for 10 s. See [Idle polling](#idle-polling). |
 | `-coalesce` | Window during which small writes are batched into one chunk. Lower = less latency, higher = fewer chunks. |
 | `-chunk-size` | Size of each uploaded file in bytes. Larger chunks mean fewer round-trips but higher memory use per stream. |
-| `-puts` | Number of chunks uploaded in parallel. Increase on high-bandwidth, low-latency connections. |
+| `-puts` | Number of chunks uploaded in parallel. Increase on high-bandwidth, low-latency connections, and on storage that throttles each upload, where throughput grows almost linearly with `-puts` and `-read-max`. |
 | `-read-min` / `-read-max` | Read-ahead window: how many chunks are prefetched concurrently. The tunnel adjusts the window automatically based on hit rate. |
 
 ## Example: low-latency server

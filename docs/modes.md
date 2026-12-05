@@ -19,7 +19,7 @@ After startup the server prints a ready-to-use client URI:
 
 ```
 selfhosted: ════════════════════════════════════════════════════
-selfhosted: client -uri  webdav://myuser:mypass@YOUR_SERVER_IP:8080?chunk-size=131071&coalesce=10ms&poll-idle=2s&poll-max=500ms&poll-min=200ms&puts=8&read-max=8&read-min=3
+selfhosted: client -uri  webdav://myuser:mypass@YOUR_SERVER_IP:8080?chunk-size=131071&coalesce=10ms&poll-idle=2s&poll-max=500ms&poll-min=200ms&puts=16&read-max=16&read-min=3
 selfhosted: ════════════════════════════════════════════════════
 ```
 

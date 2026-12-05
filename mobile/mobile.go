@@ -97,13 +97,13 @@ func SetCoalesceMs(ms int) { tunnel.CoalesceDelay = time.Duration(ms) * time.Mil
 // SetChunkSize sets the chunk size in bytes (default 131071).
 func SetChunkSize(n int) { tunnel.ChunkDataSize = n }
 
-// SetConcurrentPuts sets the parallel upload limit (default 8).
+// SetConcurrentPuts sets the parallel upload limit (default 16).
 func SetConcurrentPuts(n int) { tunnel.MaxConcurrentPuts = n }
 
 // SetReadAheadMin sets the minimum concurrent prefetch GETs (default 3).
 func SetReadAheadMin(n int) { tunnel.MinReadAheadWindow = n }
 
-// SetReadAheadMax sets the maximum concurrent prefetch GETs (default 8).
+// SetReadAheadMax sets the maximum concurrent prefetch GETs (default 16).
 func SetReadAheadMax(n int) { tunnel.MaxReadAheadWindow = n }
 
 // SetEncrypt enables AES-256-GCM encryption of tunnel data.

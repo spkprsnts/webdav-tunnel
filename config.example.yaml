@@ -26,6 +26,6 @@ backends:
 #   poll-max: 500ms
 #   coalesce: 10ms
 #   chunk-size: 131071
-#   puts: 8
+#   puts: 16
 #   read-min: 3
-#   read-max: 8
+#   read-max: 16

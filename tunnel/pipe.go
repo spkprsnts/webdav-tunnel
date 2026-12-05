@@ -22,9 +22,9 @@ var (
 	PollIdleInterval   = 2 * time.Second        // maximum poll backoff after idleGrace of silence; <= PollInterval disables
 	CoalesceDelay      = 10 * time.Millisecond  // write coalescing window
 	ChunkDataSize      = 128*1024 - 1           // chunk size chosen to avoid cloud timeouts
-	MaxConcurrentPuts  = 8                      // parallel upload limit
+	MaxConcurrentPuts  = 16                     // parallel upload limit
 	MinReadAheadWindow = 3                      // minimum concurrent GETs (idle baseline)
-	MaxReadAheadWindow = 8                      // maximum concurrent GETs under load
+	MaxReadAheadWindow = 16                     // maximum concurrent GETs under load
 )
 
 const (
@@ -285,8 +285,6 @@ func (p *Pipe) WatchDone() {
 	}()
 }
 
-const deleteWorkers = 4
-
 func (p *Pipe) start() {
 	p.started.Store(true)
 	go p.startWriter()
@@ -295,7 +293,10 @@ func (p *Pipe) start() {
 		defer p.readers.Done()
 		p.startReader()
 	}()
-	for range deleteWorkers {
+	// One deleter per read-ahead slot, so deletes keep up with reads even
+	// where a DELETE is slower than a GET. Chunks they fall behind on are
+	// only removed with the session.
+	for range max(MaxReadAheadWindow, 4) {
 		go p.startDeleter()
 	}
 }

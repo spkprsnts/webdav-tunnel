@@ -29,6 +29,6 @@
 | `-poll-min` | all | `200ms` (selfhosted: `50ms`) | Starting poll interval (adaptive backoff) |
 | `-coalesce` | all | `10ms` (selfhosted: `5ms`) | Write coalescing window |
 | `-chunk-size` | all | `131071` | Chunk size in bytes |
-| `-puts` | all | `8` | Parallel upload limit |
+| `-puts` | all | `16` | Parallel upload limit |
 | `-read-min` | all | `3` | Minimum concurrent prefetch GETs |
-| `-read-max` | all | `8` | Maximum concurrent prefetch GETs |
+| `-read-max` | all | `16` | Maximum concurrent prefetch GETs |

@@ -59,9 +59,9 @@ Configure OkHttp or the system proxy to use `127.0.0.1:1080` as a SOCKS5 proxy.
 | `SetPollIdleMs(ms)` | Maximum poll interval after 10 s without traffic (default 2000, `0` disables). |
 | `SetCoalesceMs(ms)` | Write coalescing window in milliseconds (default 10). |
 | `SetChunkSize(n)` | Chunk size in bytes (default 131071). |
-| `SetConcurrentPuts(n)` | Parallel upload limit (default 8). |
+| `SetConcurrentPuts(n)` | Parallel upload limit (default 16). |
 | `SetReadAheadMin(n)` | Minimum prefetch GETs (default 3). |
-| `SetReadAheadMax(n)` | Maximum prefetch GETs (default 8). |
+| `SetReadAheadMax(n)` | Maximum prefetch GETs (default 16). |
 | `SetTLSFingerprint(fp)` | TLS ClientHello for HTTPS backends: `"chrome"` (default) or `"go"`. |
 | `SetUserAgent(ua)` | Custom User-Agent for WebDAV requests; drops the Chrome-only headers. Pair a non-browser value with `SetTLSFingerprint("go")`. |
 | `ClearUserAgent()` | Revert to the Chrome User-Agent (default). |
