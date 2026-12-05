@@ -1,8 +1,10 @@
 package tunnel
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +20,10 @@ type countingDAV struct {
 	mu   sync.Mutex
 	gets map[string]int
 	h    http.Handler
+	// rw makes a PUT atomic for readers, as real providers are: MemFS
+	// creates the file first and fills it as the body streams in, so a
+	// concurrent GET could return half a chunk.
+	rw sync.RWMutex
 }
 
 func newCountingDAV(t *testing.T) (*countingDAV, *WebDAV) {
@@ -36,6 +42,19 @@ func (c *countingDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		c.gets[r.URL.Path]++
 		c.mu.Unlock()
+	}
+	if r.Method == http.MethodPut {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		c.rw.Lock()
+		defer c.rw.Unlock()
+	} else {
+		c.rw.RLock()
+		defer c.rw.RUnlock()
 	}
 	c.h.ServeHTTP(w, r)
 }

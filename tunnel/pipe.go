@@ -95,8 +95,11 @@ type Pipe struct {
 	readCh    chan []byte
 	deleteCh  chan string
 	startOnce sync.Once
-	wg        sync.WaitGroup
-	putSem    chan struct{}
+	wg        sync.WaitGroup // PUT goroutines
+	// writerDone is closed when startWriter returns: after it, wg gets no
+	// more Adds, so waiting on wg is safe.
+	writerDone chan struct{}
+	putSem     chan struct{}
 
 	// lastActive is the UnixNano time of the last chunk read or write.
 	lastActive atomic.Int64
@@ -124,20 +127,21 @@ type Pipe struct {
 func NewPipe(dav *WebDAV, sessionID, writeDir, readDir string, encKey []byte) *Pipe {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &Pipe{
-		dav:       dav,
-		sessionID: sessionID,
-		writeDir:  writeDir,
-		readDir:   readDir,
-		encKey:    encKey,
-		ctx:       ctx,
-		cancel:    cancel,
-		doneCh:    make(chan struct{}),
-		writeCh:   make(chan []byte, 128),
-		readCh:    make(chan []byte, 128),
-		deleteCh:  make(chan string, 1024),
-		putSem:    make(chan struct{}, MaxConcurrentPuts),
-		kick:      make(chan struct{}, 1),
-		headMoved: make(chan struct{}),
+		dav:        dav,
+		sessionID:  sessionID,
+		writeDir:   writeDir,
+		readDir:    readDir,
+		encKey:     encKey,
+		ctx:        ctx,
+		cancel:     cancel,
+		doneCh:     make(chan struct{}),
+		writeCh:    make(chan []byte, 128),
+		writerDone: make(chan struct{}),
+		readCh:     make(chan []byte, 128),
+		deleteCh:   make(chan string, 1024),
+		putSem:     make(chan struct{}, MaxConcurrentPuts),
+		kick:       make(chan struct{}, 1),
+		headMoved:  make(chan struct{}),
 	}
 	p.head.Store(1)
 	p.markActive()
@@ -308,6 +312,7 @@ func (p *Pipe) startDeleter() {
 }
 
 func (p *Pipe) startWriter() {
+	defer close(p.writerDone)
 	var buf []byte
 	timer := time.NewTimer(CoalesceDelay)
 	if !timer.Stop() {
@@ -728,8 +733,10 @@ func (p *Pipe) Close() {
 	close(p.writeCh)
 
 	// Wait until all PUT goroutines finish (EOF delivered to the remote side).
+	// The writer's final flush adds the last of them, so wait for it first.
 	waitCh := make(chan struct{})
 	go func() {
+		<-p.writerDone
 		p.wg.Wait()
 		close(waitCh)
 	}()

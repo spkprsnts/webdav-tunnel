@@ -44,6 +44,14 @@ func yamuxConfig() *yamux.Config {
 	// seconds, and longer behind a queue of chunks under load.
 	cfg.ConnectionWriteTimeout = 120 * time.Second
 	cfg.MaxStreamWindowSize = uint32(muxWindowSize)
+	// Start every stream at the full window. go-yamux v5.1.0 grows the
+	// window by RTT in sendWindowUpdate, but the second GrowTo there
+	// overwrites delta: the receiver counts credit it never announces, and
+	// once that exceeds half the window it stops sending updates and the
+	// stream stalls for good (seen after 24 MB of a download). With the
+	// initial window at the maximum that branch never runs, and the peer gets
+	// the whole window with the first update, as hashicorp/yamux gave it.
+	cfg.InitialStreamWindowSize = uint32(muxWindowSize)
 	// The measured RTT is unused, and every ping costs WebDAV requests.
 	cfg.MeasureRTTInterval = time.Hour
 	cfg.LogOutput = io.Discard
