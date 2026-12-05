@@ -79,6 +79,9 @@ type Pipe struct {
 	readSeq   atomic.Int64
 	closed    atomic.Bool
 
+	// decryptWarned makes a chunk that fails to decrypt get logged once.
+	decryptWarned atomic.Bool
+
 	// ctx is cancelled on Close() or when doneCh is closed.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -494,6 +497,10 @@ func (p *Pipe) startReader() {
 					if len(p.encKey) > 0 {
 						var decErr error
 						chunk, decErr = decryptChunk(p.encKey, chunk)
+						if decErr != nil && !p.decryptWarned.Swap(true) {
+							log.Printf("[%s] cannot decrypt %s seq=%d: %v — is -enc on, with the same WebDAV login and password, on both sides?",
+								p.sessionID, p.readDir, seq, decErr)
+						}
 						needRetry = decErr != nil || len(chunk) < 9
 					} else {
 						needRetry = len(chunk) < 9
@@ -577,6 +584,15 @@ func (p *Pipe) startReader() {
 					break
 				}
 				delete(results, nextSeq)
+
+				if chunk[0] != headerData && chunk[0] != headerEOF {
+					// Likely an encrypted chunk (random nonce byte) read without
+					// a key. Abort rather than hand it to yamux as data.
+					log.Printf("[%s] unknown chunk header 0x%02x in %s seq=%d — is -enc on for the other side only?",
+						p.sessionID, chunk[0], p.readDir, nextSeq)
+					p.doneOnce.Do(func() { close(p.doneCh) })
+					return
+				}
 
 				ts := int64(binary.BigEndian.Uint64(chunk[1:9]))
 				if lat := time.Since(time.Unix(0, ts)); lat > 0 {

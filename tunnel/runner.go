@@ -15,6 +15,14 @@ import (
 
 const initFailCooldown = 10 * time.Second
 
+// serverPickupTimeout is how long the client waits for the server to pick up
+// a new session (write srv-hb) before it gives up on it, cools the backend
+// down and reconnects. A var for tests.
+var serverPickupTimeout = 45 * time.Second
+
+// serverPollInterval is how often the server lists each backend's sessions.
+const serverPollInterval = 3 * time.Second
+
 // RunProxy starts the SOCKS5 proxy client. Blocks until ctx is cancelled.
 // Returns an error if the listener cannot be started. If healthListen is
 // non-empty, an HTTP health endpoint is served there (see HealthStats).
@@ -90,7 +98,7 @@ func RunProxy(ctx context.Context, pool *BackendPool, listenAddr, socksUser, soc
 			continue
 		}
 		log.Printf("[%s] mux ready, waiting for server...", sid)
-		go watchServerPresence(ctx, backend.Dav, sid, muxSess.CloseChan())
+		go watchServerPresence(ctx, backend, sid, muxSess)
 
 		health.SessionStarted(sid, backend.Label)
 		proxyMuxLoop(ctx, muxSess, connCh, socksUser, socksPass)
@@ -153,9 +161,12 @@ func RunServer(pool *BackendPool, proxy *ProxyConfig, healthListen string) {
 		}
 	}()
 
-	for {
-		for _, backend := range pool.All() {
-			if cooling, _ := backend.inCooldown(); cooling {
+	// Each backend is polled on its own, so a slow or hanging one (up to the
+	// HTTP timeout per request) doesn't hold up picking up sessions elsewhere.
+	poll := func(backend *Backend) {
+		for {
+			if cooling, until := backend.inCooldown(); cooling {
+				time.Sleep(time.Until(until))
 				continue
 			}
 			sessions, err := backend.Dav.ListSessions(context.Background(), func(sid string) bool {
@@ -186,49 +197,51 @@ func RunServer(pool *BackendPool, proxy *ProxyConfig, healthListen string) {
 					continue
 				}
 				health.SessionStarted(key, backend.Label)
-				go func(id string, b *Backend) {
-					serverMuxSession(b.Dav, id, proxy, b.EncKey)
-					key := b.Label + "|" + id
+				go func() {
+					serverMuxSession(backend.Dav, sid, proxy, backend.EncKey)
 					health.SessionEnded(key)
 					mu.Lock()
 					if e, ok := known[key]; ok {
 						e.closedAt = time.Now()
 					}
 					mu.Unlock()
-				}(sid, backend)
+				}()
 			}
+			time.Sleep(serverPollInterval)
 		}
-		time.Sleep(3 * time.Second)
 	}
+	for _, b := range pool.All() {
+		go poll(b)
+	}
+	select {}
 }
 
-func watchServerPresence(ctx context.Context, dav *WebDAV, sid string, muxClosed <-chan struct{}) {
+func watchServerPresence(ctx context.Context, backend *Backend, sid string, mux *yamux.Session) {
 	hbPath := "tunnel/" + sid + "/srv-hb"
+	muxClosed := mux.CloseChan()
 
-	// Phase 1: wait up to 45 s for the server to write srv-hb.
-	deadline := time.NewTimer(45 * time.Second)
-	tick := time.NewTicker(3 * time.Second)
+	// Phase 1: wait for the server to write srv-hb.
+	deadline := time.NewTimer(serverPickupTimeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(serverPollInterval)
+	defer tick.Stop()
 waitLoop:
 	for {
 		select {
 		case <-muxClosed:
-			deadline.Stop()
-			tick.Stop()
 			return
 		case <-ctx.Done():
-			deadline.Stop()
-			tick.Stop()
 			return
 		case <-deadline.C:
-			tick.Stop()
-			log.Printf("[%s] server has not picked up the session — is the server running?", sid)
+			log.Printf("[%s] server has not picked up the session on backend %s within %v — is the server running? Reconnecting",
+				sid, backend.Label, serverPickupTimeout)
+			backend.Cooldown(0)
+			mux.Close()
 			return
 		case <-tick.C:
-			_, status, _ := dav.Get(ctx, hbPath)
+			_, status, _ := backend.Dav.Get(ctx, hbPath)
 			if status == 200 {
 				log.Printf("[%s] server connected", sid)
-				deadline.Stop()
-				tick.Stop()
 				break waitLoop
 			}
 		}
