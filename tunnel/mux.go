@@ -17,10 +17,15 @@ import (
 )
 
 const (
-	// window = RTT × desired_throughput
-	muxWindowSize = 24 * 1024 * 1024
+	// muxWindowSize bounds a stream's data in flight. It needs to cover
+	// throughput × RTT of a fast provider; it no longer costs other streams
+	// latency, since the pipe writer interleaves streams (see writer.go).
+	muxWindowSize = 16 * 1024 * 1024
 
 	streamPoolSize = 16
+
+	// maxFrameSize caps a yamux frame, header included.
+	maxFrameSize = 16 * 1024
 )
 
 // ProxyConfig holds upstream SOCKS5 proxy settings for outbound server connections.
@@ -48,10 +53,13 @@ func yamuxConfig() *yamux.Config {
 	// window by RTT in sendWindowUpdate, but the second GrowTo there
 	// overwrites delta: the receiver counts credit it never announces, and
 	// once that exceeds half the window it stops sending updates and the
-	// stream stalls for good (seen after 24 MB of a download). With the
+	// stream stalls for good (seen after one window of a download). With the
 	// initial window at the maximum that branch never runs, and the peer gets
 	// the whole window with the first update, as hashicorp/yamux gave it.
 	cfg.InitialStreamWindowSize = uint32(muxWindowSize)
+	// Small frames keep yamux's own send queue (64 frames) short, so a
+	// frame of an interactive stream waits behind at most ~1 MiB of others.
+	cfg.MaxMessageSize = maxFrameSize
 	// The measured RTT is unused, and every ping costs WebDAV requests.
 	cfg.MeasureRTTInterval = time.Hour
 	cfg.LogOutput = io.Discard

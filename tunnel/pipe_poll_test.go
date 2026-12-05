@@ -93,10 +93,14 @@ func newTestPipe(t *testing.T, dav *WebDAV) *Pipe {
 }
 
 // stopReaders cancels the pipe and waits for every goroutine that reads the
-// polling globals, so a test can change or restore them without a data race.
+// tuning globals — the reader, its fetches and the writer — so a test can
+// change or restore them without a data race.
 func stopReaders(p *Pipe) {
 	p.cancel()
 	p.readers.Wait()
+	if p.started.Load() {
+		<-p.writerDone
+	}
 }
 
 // pollHead starts the reader and returns how many GETs the head chunk and

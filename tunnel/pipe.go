@@ -99,7 +99,10 @@ type Pipe struct {
 	// writerDone is closed when startWriter returns: after it, wg gets no
 	// more Adds, so waiting on wg is safe.
 	writerDone chan struct{}
-	putSem     chan struct{}
+	started    atomic.Bool // start has run
+	// slotFree gets a value each time a chunk upload finishes, handing its
+	// PUT slot back to the writer (see startWriter).
+	slotFree chan struct{}
 
 	// lastActive is the UnixNano time of the last chunk read or write.
 	lastActive atomic.Int64
@@ -139,7 +142,7 @@ func NewPipe(dav *WebDAV, sessionID, writeDir, readDir string, encKey []byte) *P
 		writerDone: make(chan struct{}),
 		readCh:     make(chan []byte, 128),
 		deleteCh:   make(chan string, 1024),
-		putSem:     make(chan struct{}, MaxConcurrentPuts),
+		slotFree:   make(chan struct{}, MaxConcurrentPuts),
 		kick:       make(chan struct{}, 1),
 		headMoved:  make(chan struct{}),
 	}
@@ -285,6 +288,7 @@ func (p *Pipe) WatchDone() {
 const deleteWorkers = 4
 
 func (p *Pipe) start() {
+	p.started.Store(true)
 	go p.startWriter()
 	p.readers.Add(1)
 	go func() {
@@ -307,151 +311,6 @@ func (p *Pipe) startDeleter() {
 			cancel()
 		case <-p.ctx.Done():
 			return
-		}
-	}
-}
-
-func (p *Pipe) startWriter() {
-	defer close(p.writerDone)
-	var buf []byte
-	timer := time.NewTimer(CoalesceDelay)
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
-		}
-	}
-	timerActive := false
-
-	var flush = func(isEOF bool, force bool) {
-		if len(buf) == 0 && !isEOF {
-			return
-		}
-		for len(buf) > 0 || isEOF {
-			if !isEOF && !force && len(buf) < ChunkDataSize {
-				break
-			}
-			n := len(buf)
-			if n > ChunkDataSize {
-				n = ChunkDataSize
-			}
-			var data []byte
-			if n > 0 {
-				data = buf[:n]
-				buf = buf[n:]
-			}
-
-			seq := p.writeSeq.Add(1)
-			eofChunk := isEOF && n == 0 // EOF-only chunk: separate sentinel when no data remains
-
-			payload := make([]byte, 1+8+n)
-			if eofChunk {
-				payload[0] = headerEOF
-			} else {
-				payload[0] = headerData
-			}
-			binary.BigEndian.PutUint64(payload[1:9], uint64(time.Now().UnixNano()))
-			if n > 0 {
-				copy(payload[9:], data)
-			}
-
-			p.wg.Add(1)
-			go func(s int64, b []byte) {
-				defer p.wg.Done()
-				p.putSem <- struct{}{}
-				defer func() { <-p.putSem }()
-				if len(p.encKey) > 0 {
-					var encErr error
-					b, encErr = encryptChunk(p.encKey, b)
-					if encErr != nil {
-						log.Printf("[%s] encrypt seq=%d: %v", p.sessionID, s, encErr)
-						p.doneOnce.Do(func() { close(p.doneCh) })
-						return
-					}
-				}
-				path := p.chunkPath(p.writeDir, s)
-				writeDir := fmt.Sprintf("tunnel/%s/%s", p.sessionID, p.writeDir)
-				attempts := 0
-				backoff := 500 * time.Millisecond
-				for {
-					err := p.dav.Put(p.ctx, path, b)
-					if err == nil {
-						return
-					}
-					if p.ctx.Err() != nil {
-						return
-					}
-					var rlErr *rateLimitError
-					if errors.As(err, &rlErr) {
-						log.Printf("[%s] PUT seq=%d rate limited, waiting %v", p.sessionID, s, rlErr.wait)
-						select {
-						case <-time.After(rlErr.wait):
-						case <-p.ctx.Done():
-							return
-						}
-						continue
-					}
-					attempts++
-					log.Printf("[%s] PUT seq=%d attempt=%d: %v", p.sessionID, s, attempts, err)
-					if attempts >= 15 {
-						log.Printf("[%s] too many PUT failures, aborting pipe", p.sessionID)
-						p.doneOnce.Do(func() { close(p.doneCh) })
-						return
-					}
-					if strings.Contains(err.Error(), "409") {
-						p.dav.Mkcol(p.ctx, fmt.Sprintf("tunnel/%s", p.sessionID))
-						p.dav.Mkcol(p.ctx, writeDir)
-						time.Sleep(500 * time.Millisecond)
-					} else {
-						select {
-						case <-time.After(backoff):
-						case <-p.ctx.Done():
-							return
-						}
-						backoff = time.Duration(float64(backoff) * 1.5)
-						if backoff > 10*time.Second {
-							backoff = 10 * time.Second
-						}
-					}
-				}
-			}(seq, payload)
-
-			if eofChunk {
-				break
-			}
-		}
-	}
-
-	// Main loop listens on doneCh (not ctx.Done!) so Close() can first close writeCh,
-	// wait for the final flush, and only then cancel the context.
-	for {
-		select {
-		case <-p.doneCh:
-			return
-		case data, ok := <-p.writeCh:
-			if !ok {
-				flush(true, true)
-				return
-			}
-			buf = append(buf, data...)
-			if len(buf) >= ChunkDataSize {
-				flush(false, false)
-			}
-			if len(buf) > 0 && !timerActive {
-				timer.Reset(CoalesceDelay)
-				timerActive = true
-			} else if len(buf) == 0 && timerActive {
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timerActive = false
-			}
-		case <-timer.C:
-			timerActive = false
-			flush(false, true)
 		}
 	}
 }
