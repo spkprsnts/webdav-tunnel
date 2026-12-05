@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hashicorp/yamux"
+	"github.com/libp2p/go-yamux/v5"
 )
 
 func TestSocksAddrRoundTrip(t *testing.T) {
@@ -68,11 +68,11 @@ func startMuxedSocks(t *testing.T, proxy *ProxyConfig) string {
 	t.Cleanup(cancel)
 
 	a, b := net.Pipe()
-	cli, err := yamux.Client(a, yamuxConfig())
+	cli, err := yamux.Client(a, yamuxConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := yamux.Server(b, yamuxConfig())
+	srv, err := yamux.Server(b, yamuxConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hashicorp/yamux"
+	"github.com/libp2p/go-yamux/v5"
 )
 
 const (
@@ -40,8 +40,12 @@ var streamCounter atomic.Int64
 func yamuxConfig() *yamux.Config {
 	cfg := yamux.DefaultConfig()
 	cfg.EnableKeepAlive = true
+	// Also the keepalive ping timeout: a round trip through WebDAV takes
+	// seconds, and longer behind a queue of chunks under load.
 	cfg.ConnectionWriteTimeout = 120 * time.Second
 	cfg.MaxStreamWindowSize = uint32(muxWindowSize)
+	// The measured RTT is unused, and every ping costs WebDAV requests.
+	cfg.MeasureRTTInterval = time.Hour
 	cfg.LogOutput = io.Discard
 	return cfg
 }
@@ -60,7 +64,7 @@ func proxyMuxLoop(ctx context.Context, mux *yamux.Session, connCh <-chan net.Con
 			if mux.IsClosed() {
 				return
 			}
-			stream, err := mux.Open()
+			stream, err := mux.Open(ctx)
 			if err != nil {
 				return
 			}
@@ -129,7 +133,7 @@ func proxyStream(ctx context.Context, mux *yamux.Session, conn net.Conn, preOpen
 		stream = preOpened
 	} else {
 		var openErr error
-		stream, openErr = mux.Open()
+		stream, openErr = mux.Open(ctx)
 		if openErr != nil {
 			log.Printf("mux stream open failed: %v", openErr)
 			conn.Write([]byte{0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
@@ -225,7 +229,7 @@ func handleUDPAssociate(ctx context.Context, conn net.Conn, mux *yamux.Session) 
 		if dstPort == 53 {
 			query := make([]byte, n-3-addrLen)
 			copy(query, pkt[3+addrLen:])
-			go relayDNS(pc, src, mux, dstHost, dstPort, query)
+			go relayDNS(ctx, pc, src, mux, dstHost, dstPort, query)
 			continue
 		}
 
@@ -233,7 +237,7 @@ func handleUDPAssociate(ctx context.Context, conn net.Conn, mux *yamux.Session) 
 			continue
 		}
 		if relay == nil {
-			relay, err = openUDPRelay(mux, pc, &clientAddr, &relayDead)
+			relay, err = openUDPRelay(ctx, mux, pc, &clientAddr, &relayDead)
 			if err != nil {
 				relayDead.Store(true)
 				continue
@@ -247,8 +251,8 @@ func handleUDPAssociate(ctx context.Context, conn net.Conn, mux *yamux.Session) 
 
 // openUDPRelay opens the client end of a UDP relay stream and starts
 // forwarding replies to the SOCKS5 client. When the stream ends it sets dead.
-func openUDPRelay(mux *yamux.Session, pc net.PacketConn, clientAddr *atomic.Value, dead *atomic.Bool) (net.Conn, error) {
-	stream, err := mux.Open()
+func openUDPRelay(ctx context.Context, mux *yamux.Session, pc net.PacketConn, clientAddr *atomic.Value, dead *atomic.Bool) (net.Conn, error) {
+	stream, err := mux.Open(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -279,8 +283,8 @@ func openUDPRelay(mux *yamux.Session, pc net.PacketConn, clientAddr *atomic.Valu
 
 // relayDNS converts one UDP DNS query to DNS-over-TCP (RFC 1035 §4.2.2),
 // tunnels it through a new yamux stream, and returns the UDP response.
-func relayDNS(pc net.PacketConn, clientAddr net.Addr, mux *yamux.Session, host string, port uint16, query []byte) {
-	stream, err := mux.Open()
+func relayDNS(ctx context.Context, pc net.PacketConn, clientAddr net.Addr, mux *yamux.Session, host string, port uint16, query []byte) {
+	stream, err := mux.Open(ctx)
 	if err != nil {
 		return
 	}
@@ -332,7 +336,7 @@ func serverMuxSession(dav *WebDAV, sid string, proxy *ProxyConfig, encKey []byte
 	dav.Put(context.Background(), "tunnel/"+sid+"/srv-hb",
 		[]byte(strconv.FormatInt(time.Now().Unix(), 10)))
 
-	muxSess, err := yamux.Server(NewPipeConn(pipe), yamuxConfig())
+	muxSess, err := yamux.Server(NewPipeConn(pipe), yamuxConfig(), nil)
 	if err != nil {
 		log.Printf("[%s] yamux server error: %v", sid, err)
 		return
@@ -424,20 +428,54 @@ func dialTarget(ctx context.Context, host, port string) (net.Conn, error) {
 
 // ── shared ────────────────────────────────────────────────────────────────────
 
+// relayStreams copies between a and b until both directions are done. A
+// clean EOF is passed on as a half-close, so a peer that has finished sending
+// still gets its reply. An error in either direction (a reset, or a write to
+// a peer that has gone) aborts both, resetting yamux streams so the far end
+// of the tunnel stops at once instead of sending into the void.
 func relayStreams(a, b io.ReadWriteCloser) {
+	var abortOnce sync.Once
+	abort := func() {
+		abortOnce.Do(func() {
+			resetConn(a)
+			resetConn(b)
+		})
+	}
 	var wg sync.WaitGroup
+	copyHalf := func(dst, src io.ReadWriteCloser) {
+		defer wg.Done()
+		if _, err := io.Copy(dst, src); err != nil {
+			abort()
+			return
+		}
+		closeWrite(dst)
+	}
 	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		defer b.Close()
-		io.Copy(b, a)
-	}()
-	go func() {
-		defer wg.Done()
-		defer a.Close()
-		io.Copy(a, b)
-	}()
+	go copyHalf(b, a)
+	go copyHalf(a, b)
 	wg.Wait()
+	a.Close()
+	b.Close()
+}
+
+// closeWrite half-closes c if it supports that (TCP, yamux streams),
+// otherwise closes it.
+func closeWrite(c io.Closer) {
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		cw.CloseWrite()
+		return
+	}
+	c.Close()
+}
+
+// resetConn aborts c: a yamux stream is reset (RST reaches the other end),
+// anything else is closed.
+func resetConn(c io.Closer) {
+	if r, ok := c.(interface{ Reset() error }); ok {
+		r.Reset()
+		return
+	}
+	c.Close()
 }
 
 // writeStreamTarget writes [2 host_len][host][2 port] to the stream.

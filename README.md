@@ -10,7 +10,7 @@ A TCP tunnel that uses any WebDAV server as a transport layer. Traffic is serial
 [Browser] → SOCKS5 → [Client] → WebDAV files → [Server] → Internet
 ```
 
-The **client** exposes a local SOCKS5 proxy. The **server** polls the same WebDAV storage and relays TCP connections to their destinations. Multiple streams are multiplexed over a single session with [yamux](https://github.com/hashicorp/yamux). Optionally, every chunk is encrypted with **AES-256-GCM** before upload.
+The **client** exposes a local SOCKS5 proxy. The **server** polls the same WebDAV storage and relays TCP connections to their destinations. Multiple streams are multiplexed over a single session with [yamux](https://github.com/libp2p/go-yamux). Optionally, every chunk is encrypted with **AES-256-GCM** before upload.
 
 ## Build
 

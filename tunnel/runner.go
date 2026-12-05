@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hashicorp/yamux"
+	"github.com/libp2p/go-yamux/v5"
 )
 
 const initFailCooldown = 10 * time.Second
@@ -85,7 +85,7 @@ func RunProxy(ctx context.Context, pool *BackendPool, listenAddr, socksUser, soc
 		pipe.StartHeartbeat(hbDone)
 		pipe.WatchDone()
 
-		muxSess, err := yamux.Client(NewPipeConn(pipe), yamuxConfig())
+		muxSess, err := yamux.Client(NewPipeConn(pipe), yamuxConfig(), nil)
 		if err != nil {
 			log.Printf("[%s] yamux error: %v", sid, err)
 			close(hbDone)

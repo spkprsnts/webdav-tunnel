@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hashicorp/yamux"
+	"github.com/libp2p/go-yamux/v5"
 )
 
 // A session the server never picks up is closed, and its backend cooled down
@@ -20,7 +20,7 @@ func TestWatchServerPresenceGivesUp(t *testing.T) {
 	backend := &Backend{Label: "b", Dav: dav}
 	c1, c2 := net.Pipe()
 	t.Cleanup(func() { c2.Close() })
-	mux, err := yamux.Client(c1, yamuxConfig())
+	mux, err := yamux.Client(c1, yamuxConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestWatchServerPresenceServerConnected(t *testing.T) {
 	backend := &Backend{Label: "b", Dav: dav}
 	c1, c2 := net.Pipe()
 	t.Cleanup(func() { c2.Close() })
-	mux, err := yamux.Client(c1, yamuxConfig())
+	mux, err := yamux.Client(c1, yamuxConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

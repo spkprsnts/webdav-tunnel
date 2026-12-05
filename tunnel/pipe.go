@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"math/rand"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -773,7 +774,7 @@ func (p *Pipe) recordLatency(d time.Duration) {
 	}
 }
 
-// PipeConn adapts Pipe to io.ReadWriteCloser for yamux.
+// PipeConn adapts Pipe to net.Conn for yamux.
 // Read buffers chunks to satisfy arbitrary read sizes.
 type PipeConn struct {
 	pipe *Pipe
@@ -808,3 +809,19 @@ func (pc *PipeConn) Close() error {
 	pc.pipe.Close()
 	return nil
 }
+
+// pipeAddr is the placeholder address of both ends of a PipeConn.
+type pipeAddr string
+
+func (a pipeAddr) Network() string { return "webdav" }
+func (a pipeAddr) String() string  { return string(a) }
+
+func (pc *PipeConn) LocalAddr() net.Addr  { return pipeAddr(pc.pipe.sessionID) }
+func (pc *PipeConn) RemoteAddr() net.Addr { return pipeAddr(pc.pipe.sessionID) }
+
+// Deadlines are not supported and are ignored: Write only blocks while the
+// writer's queue is full, and yamux's own keepalive notices a dead peer.
+// yamux sets a write deadline before every write and treats an error as fatal.
+func (pc *PipeConn) SetDeadline(time.Time) error      { return nil }
+func (pc *PipeConn) SetReadDeadline(time.Time) error  { return nil }
+func (pc *PipeConn) SetWriteDeadline(time.Time) error { return nil }
