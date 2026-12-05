@@ -58,6 +58,24 @@ func parseRetryAfter(h http.Header) time.Duration {
 // Chrome handshake.
 var TLSFingerprint = "chrome"
 
+// UserAgent, if non-empty, replaces the Chrome User-Agent on every WebDAV
+// request — for providers that throttle or block clients by User-Agent.
+// The Chrome-only headers (sec-ch-ua*, Sec-Fetch-*, Origin, Referer,
+// Accept-Language) are dropped with it, so a non-browser User-Agent doesn't
+// come with browser headers that contradict it. The TLS ClientHello is
+// chosen separately by TLSFingerprint.
+var UserAgent = ""
+
+// CheckUserAgent reports whether ua can be sent as a header value.
+func CheckUserAgent(ua string) error {
+	for _, r := range ua {
+		if r < 0x20 && r != '\t' || r == 0x7f {
+			return fmt.Errorf("user agent contains control character %q", r)
+		}
+	}
+	return nil
+}
+
 // chromeRootCAs overrides the system roots for the uTLS handshake (tests only).
 var chromeRootCAs *x509.CertPool
 
@@ -135,7 +153,7 @@ func newWebDAV(baseURL, login, password string, timeout time.Duration, dnsServer
 		baseURL:  strings.TrimRight(baseURL, "/"),
 		login:    login,
 		password: password,
-		client:   &http.Client{Timeout: timeout, Transport: &browserTransport{rt: transport, origin: origin}},
+		client:   &http.Client{Timeout: timeout, Transport: &browserTransport{rt: transport, origin: origin, ua: UserAgent}},
 	}
 }
 
@@ -147,24 +165,33 @@ func newWebDAV(baseURL, login, password string, timeout time.Duration, dnsServer
 // Header order still differs from Chrome's: net/http writes Host and
 // User-Agent first, then the rest sorted. Only the WebDAV server sees it
 // behind TLS.
+//
+// With a custom User-Agent (ua) it sends only the headers any HTTP client
+// would: User-Agent, Accept, Accept-Encoding and Connection.
 type browserTransport struct {
 	rt     http.RoundTripper
 	origin string // scheme://host of the WebDAV base URL
+	ua     string // custom User-Agent; empty means Chrome
 }
 
 func (t *browserTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context()) // a RoundTripper must not modify its request
 	h := req.Header
 	h.Set("Connection", "keep-alive")
+	if h.Get("Accept") == "" {
+		h.Set("Accept", "*/*")
+	}
+	if t.ua != "" {
+		h.Set("User-Agent", t.ua)
+		h.Set("Accept-Encoding", "gzip")
+		return t.roundTrip(req)
+	}
 	h.Set("User-Agent", chromeUA)
 	// Chrome sends client hints in lower case; assigning the map directly
 	// keeps net/http from canonicalizing them to Sec-Ch-Ua.
 	h["sec-ch-ua"] = []string{chromeSecCHUA}
 	h["sec-ch-ua-mobile"] = []string{"?0"}
 	h["sec-ch-ua-platform"] = []string{`"Windows"`}
-	if h.Get("Accept") == "" {
-		h.Set("Accept", "*/*")
-	}
 	if req.Method != http.MethodGet && req.Method != http.MethodHead && t.origin != "" {
 		h.Set("Origin", t.origin)
 	}
@@ -176,7 +203,10 @@ func (t *browserTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 	h.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 	h.Set("Accept-Language", "en-US,en;q=0.9")
+	return t.roundTrip(req)
+}
 
+func (t *browserTransport) roundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.rt.RoundTrip(req)
 	if err != nil {
 		return nil, err

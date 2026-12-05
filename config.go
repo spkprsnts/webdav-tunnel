@@ -23,6 +23,8 @@ type Config struct {
 	HealthListen string    `yaml:"health-listen"`
 	// TLSFingerprint: "chrome" (default) or "go" — see -tls-fingerprint.
 	TLSFingerprint string `yaml:"tls-fingerprint"`
+	// UserAgent: custom User-Agent for WebDAV requests — see -user-agent.
+	UserAgent string `yaml:"user-agent"`
 
 	// Single-backend shorthand — ignored if Backends is non-empty.
 	Webdav   string `yaml:"webdav"`

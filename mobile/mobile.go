@@ -143,3 +143,18 @@ func SetTLSFingerprint(fp string) error {
 	tunnel.TLSFingerprint = fp
 	return nil
 }
+
+// SetUserAgent replaces the Chrome User-Agent on WebDAV requests, for
+// providers that throttle or block clients by User-Agent. The Chrome-only
+// headers are dropped with it; pair a non-browser value with
+// SetTLSFingerprint("go"). Call before Start().
+func SetUserAgent(ua string) error {
+	if err := tunnel.CheckUserAgent(ua); err != nil {
+		return err
+	}
+	tunnel.UserAgent = ua
+	return nil
+}
+
+// ClearUserAgent reverts to the Chrome User-Agent (default). Call before Start().
+func ClearUserAgent() { tunnel.UserAgent = "" }

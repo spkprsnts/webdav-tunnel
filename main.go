@@ -32,6 +32,7 @@ func main() {
 	timeout := flag.Duration("timeout", 60*time.Second, "HTTP request timeout")
 	dnsServer := flag.String("dns", "", "DNS server to resolve WebDAV backend hostnames with, e.g. 1.1.1.1:53 (default: OS resolver). Only affects reaching the backend itself, not SOCKS5-tunneled traffic")
 	tlsFingerprint := flag.String("tls-fingerprint", tunnel.TLSFingerprint, "TLS ClientHello for HTTPS WebDAV backends: chrome (uTLS, matches the browser User-Agent) | go (standard library)")
+	userAgent := flag.String("user-agent", "", "User-Agent for WebDAV requests (default: Chrome 133 with matching browser headers). A custom value drops the Chrome-only headers; combine with -tls-fingerprint go for a non-browser client")
 	healthListen := flag.String("health-listen", "", "address:port to serve a JSON health/status endpoint on, e.g. 127.0.0.1:9090 (default: disabled). No authentication — bind to loopback or firewall it")
 
 	// selfhosted mode
@@ -75,8 +76,8 @@ func main() {
 			mode: mode, webdavURL: webdavURL, login: login, password: password,
 			listen: listen, socksUser: socksUser, socksPass: socksPass, proxyStr: proxyStr,
 			timeout: timeout, encrypt: encrypt, dnsServer: dnsServer, healthListen: healthListen,
-			tlsFingerprint: tlsFingerprint,
-			webdavListen:   webdavListen, webdavStorage: webdavStorage,
+			tlsFingerprint: tlsFingerprint, userAgent: userAgent,
+			webdavListen: webdavListen, webdavStorage: webdavStorage,
 			webdavTLSCert: webdavTLSCert, webdavTLSKey: webdavTLSKey, storageOnly: storageOnly,
 			pollMin: pollMin, pollMax: pollMax, pollIdle: pollIdle, coalesce: coalesce,
 			chunkSize: chunkSize, puts: puts, readAheadMin: readAheadMin, readAheadMax: readAheadMax,
@@ -159,6 +160,10 @@ func main() {
 	default:
 		log.Fatalf("-tls-fingerprint: unknown value %q (want chrome or go)", *tlsFingerprint)
 	}
+	if err := tunnel.CheckUserAgent(*userAgent); err != nil {
+		log.Fatalf("-user-agent: %v", err)
+	}
+	tunnel.UserAgent = *userAgent
 
 	switch *mode {
 	case "client":
@@ -200,6 +205,7 @@ type configFlags struct {
 	mode, webdavURL, login, password            *string
 	listen, socksUser, socksPass, proxyStr      *string
 	dnsServer, healthListen, tlsFingerprint     *string
+	userAgent                                   *string
 	timeout                                     *time.Duration
 	encrypt, storageOnly                        *bool
 	webdavListen, webdavStorage                 *string
@@ -229,6 +235,7 @@ func applyConfig(cfg *Config, explicit map[string]bool, f configFlags) {
 	setStr(f.dnsServer, "dns", cfg.DNS)
 	setStr(f.healthListen, "health-listen", cfg.HealthListen)
 	setStr(f.tlsFingerprint, "tls-fingerprint", cfg.TLSFingerprint)
+	setStr(f.userAgent, "user-agent", cfg.UserAgent)
 	setStr(f.webdavListen, "webdav-listen", cfg.WebdavListen)
 	setStr(f.webdavStorage, "webdav-storage", cfg.WebdavStorage)
 	setStr(f.webdavTLSCert, "webdav-tls-cert", cfg.WebdavTLSCert)

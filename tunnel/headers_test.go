@@ -89,6 +89,37 @@ func TestBrowserHeaders(t *testing.T) {
 	}
 }
 
+func TestCustomUserAgent(t *testing.T) {
+	const ua = "rclone/v1.68.2"
+	UserAgent = ua
+	defer func() { UserAgent = "" }()
+
+	put := captureRawRequest(t, func(dav *WebDAV) { dav.Put(context.Background(), "x", []byte("data")) })
+	for _, want := range []string{"User-Agent: " + ua, "Accept: */*", "Accept-Encoding: gzip", "Connection: keep-alive"} {
+		if !strings.Contains(put, "\r\n"+want+"\r\n") {
+			t.Errorf("PUT missing %q in:\n%s", want, put)
+		}
+	}
+	for _, banned := range []string{"Chrome", "sec-ch-ua", "Sec-Fetch-", "Origin:", "Referer:", "Accept-Language:"} {
+		if strings.Contains(put, banned) {
+			t.Errorf("PUT with custom User-Agent carries %q:\n%s", banned, put)
+		}
+	}
+}
+
+func TestCheckUserAgent(t *testing.T) {
+	for _, ok := range []string{"", "rclone/v1.68.2", "Microsoft-WebDAV-MiniRedir/10.0.19045", "Mozilla/5.0 (X11; Linux x86_64)\tfoo"} {
+		if err := CheckUserAgent(ok); err != nil {
+			t.Errorf("CheckUserAgent(%q) = %v, want nil", ok, err)
+		}
+	}
+	for _, bad := range []string{"a\r\nX-Injected: 1", "a\nb", "a\x00b", "a\x7fb"} {
+		if CheckUserAgent(bad) == nil {
+			t.Errorf("CheckUserAgent(%q) = nil, want error", bad)
+		}
+	}
+}
+
 func TestResponseDecoding(t *testing.T) {
 	payload := bytes.Repeat([]byte("webdav-tunnel chunk "), 500)
 	encode := map[string]func(io.Writer) io.WriteCloser{
